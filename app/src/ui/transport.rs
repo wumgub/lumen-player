@@ -1,5 +1,5 @@
 //! The transport bar: what's playing, the controls and seek
-//! bar in the middle, the queue button and volume on the right.
+//! bar in the middle, the sleep timer, queue button and volume on the right.
 
 use std::time::Instant;
 
@@ -127,6 +127,18 @@ pub fn show(app: &mut LumenApp, ui: &mut Ui) {
         let badge = Rect::from_min_size(pos2(qr.center().x + 2.0, qr.top() + 2.0), vec2(w.max(16.0), 16.0));
         ui.painter().rect_filled(badge, 8.0, p.accent);
         widgets::centered_text(ui, badge, &label, FontId::proportional(10.0), p.on_accent);
+    }
+
+    let sr = Rect::from_center_size(pos2(qr.left() - 26.0, cy), vec2(38.0, 38.0));
+    app.sleep_button = sr;
+    let mut sl = ui.new_child(egui::UiBuilder::new().max_rect(sr));
+    let tip = match &app.sleep {
+        Some(t) => format!("Sleep timer: pauses in {}", crate::sleep::format_left(t.left())),
+        None => "Sleep timer".to_owned(),
+    };
+    let resp = widgets::icon_button(&mut sl, &p, icons::MOON, 38.0, 18.0, app.sleep.is_some() || app.sleep_menu_open).on_hover_text(tip);
+    if resp.clicked() {
+        app.sleep_menu_open = !app.sleep_menu_open;
     }
 }
 

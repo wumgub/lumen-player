@@ -32,8 +32,10 @@ pub struct Opts {
     pub view: Option<String>,
     pub theme: Option<String>,
     pub db: Option<PathBuf>,
-    /// Open something at startup: settings, queue, theme-menu, immersive, editor.
+    /// Open something at startup: settings, queue, theme-menu, immersive, editor, sleep.
     pub open: Option<String>,
+    /// Start the sleep timer, in minutes (fractions allowed, for testing).
+    pub sleep: Option<f64>,
 }
 
 pub enum RenameKind {
@@ -128,6 +130,10 @@ pub struct LumenApp {
     pub drag_playlist: Option<usize>,
     pub editor: crate::ui::theme_editor::EditorState,
     pub perf: crate::perf::Monitor,
+    pub sleep: Option<crate::sleep::SleepTimer>,
+    pub sleep_menu_open: bool,
+    pub sleep_custom: String,
+    pub sleep_button: egui::Rect,
     healed: Option<i64>,
     video_on: Option<bool>,
 
@@ -261,6 +267,10 @@ impl LumenApp {
             drag_playlist: None,
             editor: Default::default(),
             perf: Default::default(),
+            sleep: None,
+            sleep_menu_open: false,
+            sleep_custom: String::new(),
+            sleep_button: egui::Rect::NOTHING,
             healed: None,
             video_on: None,
             presence,
@@ -285,7 +295,13 @@ impl LumenApp {
             Some("theme-menu") => app.theme_menu_open = true,
             Some("immersive") => app.immersive = true,
             Some("editor") => app.theme_editor_open = true,
+            Some("sleep") => app.sleep_menu_open = true,
             _ => {}
+        }
+        if let Some(m) = app.opts.sleep {
+            let mut t = crate::sleep::SleepTimer::new(m.ceil() as u32);
+            t.ends = Instant::now() + Duration::from_secs_f64(m * 60.0);
+            app.sleep = Some(t);
         }
         if let Some(q) = app.opts.play.clone() {
             let q = q.to_lowercase();
@@ -536,7 +552,8 @@ impl LumenApp {
             self.player.next();
         }
         if esc {
-            if self.menu.is_some() || self.dialog.is_some() || self.queue_open || self.settings_open {
+            if self.menu.is_some() || self.dialog.is_some() || self.queue_open || self.settings_open || self.sleep_menu_open {
+                self.sleep_menu_open = false;
                 self.menu = None;
                 self.dialog = None;
                 self.queue_open = false;
@@ -613,6 +630,40 @@ impl LumenApp {
     }
 }
 
+impl LumenApp {
+    pub fn start_sleep(&mut self, minutes: u32) {
+        self.stop_sleep();
+        self.sleep = Some(crate::sleep::SleepTimer::new(minutes));
+    }
+
+    /// Turn the timer off, putting the volume back if it was fading.
+    pub fn stop_sleep(&mut self) {
+        if self.sleep.take().is_some_and(|t| t.fading) {
+            self.player.set_volume(self.prefs.volume);
+        }
+    }
+
+    fn tick_sleep(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.sleep.as_mut() else { return };
+        let left = t.left();
+        if left.is_zero() {
+            self.player.set_paused(true);
+            self.sleep = None;
+            self.sleep_menu_open = false;
+            self.player.set_volume(self.prefs.volume);
+            return;
+        }
+        if left <= crate::sleep::FADE {
+            t.fading = true;
+            self.player.set_volume(self.prefs.volume * crate::sleep::fade_factor(left));
+            ctx.request_repaint_after(Duration::from_millis(50));
+        } else {
+            // Wake for the fade, and each second for the countdown.
+            ctx.request_repaint_after((left - crate::sleep::FADE).min(Duration::from_secs(1)));
+        }
+    }
+}
+
 trait SnapshotExt {
     fn has_video_track(&self) -> bool;
 }
@@ -624,6 +675,11 @@ impl SnapshotExt for Snapshot {
 }
 
 impl eframe::App for LumenApp {
+    // Runs even while the window is hidden, so the sleep timer still goes off.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick_sleep(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();

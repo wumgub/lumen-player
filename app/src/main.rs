@@ -11,6 +11,7 @@ mod metadata;
 mod palette;
 mod perf;
 mod prefs;
+mod sleep;
 mod ui;
 mod video;
 mod viz;
@@ -33,6 +34,7 @@ fn parse_args() -> app::Opts {
             "--theme" => o.theme = args.next(),
             "--db" => o.db = args.next().map(PathBuf::from),
             "--open" => o.open = args.next(),
+            "--sleep" => o.sleep = args.next().and_then(|v| v.parse().ok()),
             _ => {}
         }
     }

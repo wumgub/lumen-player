@@ -1,5 +1,5 @@
 //! Everything that floats over the window: the queue panel, a song's context
-//! menu, the theme menu, the dialogs, the immersive visualizer and the music
+//! menu, the theme menu, the sleep timer, the dialogs, the immersive visualizer and the music
 //! video filling the window.
 
 use std::time::{Duration, Instant};
@@ -21,6 +21,9 @@ pub fn show(app: &mut LumenApp, ui: &mut Ui, frame: &mut eframe::Frame) {
     }
     if app.theme_menu_open {
         theme_menu(app, &ctx);
+    }
+    if app.sleep_menu_open {
+        sleep_menu(app, &ctx);
     }
     if app.menu.is_some() {
         context_menu(app, &ctx);
@@ -181,6 +184,96 @@ fn theme_menu(app: &mut LumenApp, ctx: &egui::Context) {
         }
     } else if resp.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.interact_pos().is_some_and(|pos| app.theme_pill_rect.contains(pos))) {
         app.theme_menu_open = false;
+    }
+}
+
+/// The sleep timer, above its button: the presets, a box for any other
+/// length, and the time left while it runs.
+fn sleep_menu(app: &mut LumenApp, ctx: &egui::Context) {
+    let p = app.p;
+    let w = 230.0;
+    let at = app.sleep_button.center_top() + vec2(0.0, -10.0);
+    let mut start = None;
+    let mut off = false;
+    let resp = egui::Area::new(Id::unique("sleep-menu"))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(at)
+        .constrain(true)
+        .show(ctx, |ui| {
+            popup_frame(app).show(ui, |ui| {
+                ui.set_width(w);
+                ui.add_space(4.0);
+                widgets::text_v(ui, ui.cursor().left() + 10.0, ui.cursor().top() + 9.0, "Sleep timer", crate::fonts::bold(14.0), p.fg, w - 20.0);
+                ui.add_space(20.0);
+                let sub = match &app.sleep {
+                    Some(t) => format!("Pauses in {}", crate::sleep::format_left(t.left())),
+                    None => "Pause the music after…".to_owned(),
+                };
+                widgets::text_v(ui, ui.cursor().left() + 10.0, ui.cursor().top() + 8.0, &sub, FontId::proportional(12.0), p.fg_dim, w - 20.0);
+                ui.add_space(22.0);
+                for (minutes, label) in crate::sleep::PRESETS {
+                    let (r, resp) = ui.allocate_exact_size(vec2(w, 30.0), Sense::click());
+                    let chosen = app.sleep.as_ref().is_some_and(|t| t.minutes == minutes);
+                    if chosen {
+                        ui.painter().rect_filled(r, 6.0, p.accent_soft);
+                    } else if resp.hovered() {
+                        ui.painter().rect_filled(r, 6.0, p.bg3);
+                    }
+                    widgets::text_v(ui, r.left() + 10.0, r.center().y, label, FontId::proportional(13.0), if chosen { p.accent } else { p.fg }, w - 40.0);
+                    if chosen {
+                        icon::paint_centered(ui, icons::CHECK, Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(16.0, 16.0)), 14.0, p.accent);
+                    }
+                    if resp.clicked() {
+                        start = Some(minutes);
+                    }
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    let valid = crate::sleep::parse_minutes(&app.sleep_custom);
+                    let field = widgets::input_frame(&p)
+                        .show(ui, |ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut app.sleep_custom)
+                                    .hint_text("Minutes, or 1h30")
+                                    .frame(egui::Frame::NONE)
+                                    .desired_width(w - 110.0)
+                                    .font(FontId::proportional(13.0))
+                                    .text_color(p.fg)
+                                    .id(Id::unique("sleep-custom")),
+                            )
+                        })
+                        .inner;
+                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+                    let kind = if valid.is_some() { widgets::Pill::Active } else { widgets::Pill::Neutral };
+                    if (widgets::pill(ui, &p, "Start", kind, None).clicked() || enter)
+                        && let Some(m) = valid
+                    {
+                        start = Some(m);
+                    }
+                });
+                if app.sleep.is_some() {
+                    ui.add_space(6.0);
+                    if menu_item(ui, &p, "Turn off", w, true).clicked() {
+                        off = true;
+                    }
+                }
+                ui.add_space(2.0);
+            });
+        });
+    if let Some(m) = start {
+        app.start_sleep(m);
+        app.sleep_custom.clear();
+        app.sleep_menu_open = false;
+    } else if off {
+        app.stop_sleep();
+        app.sleep_menu_open = false;
+    } else if resp.response.clicked_elsewhere() && !ctx.input(|i| i.pointer.interact_pos().is_some_and(|pos| app.sleep_button.contains(pos))) {
+        app.sleep_menu_open = false;
+    }
+    if app.sleep.is_some() {
+        ctx.request_repaint_after(Duration::from_millis(500));
     }
 }
 
